@@ -1,0 +1,22 @@
+# Exploratory within-rollout test of history-dependent lateral tracking.
+sequence:
+  - label: standing
+    duration: 3.0
+    commands:
+      velocity: [0.0, 0.0, 0.0]
+  - label: low_lateral_from_standing
+    duration: 5.0
+    commands:
+      velocity: [0.0, 0.2, 0.0]
+  - label: high_lateral
+    duration: 5.0
+    commands:
+      velocity: [0.0, 0.5, 0.0]
+  - label: low_lateral_from_walking
+    duration: 5.0
+    commands:
+      velocity: [0.0, 0.2, 0.0]
+  - label: stopping
+    duration: 2.0
+    commands:
+      velocity: [0.0, 0.0, 0.0]

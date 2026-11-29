@@ -1,0 +1,26 @@
+# Unitree G1: 20 s piecewise-constant velocity commands.
+sequence:
+  - label: standing
+    duration: 3.0
+    commands:
+      velocity: [0.0, 0.0, 0.0]
+  - label: forward
+    duration: 4.0
+    commands:
+      velocity: [0.5, 0.0, 0.0]
+  - label: lateral
+    duration: 4.0
+    commands:
+      velocity: [0.0, 0.5, 0.0]
+  - label: backward
+    duration: 4.0
+    commands:
+      velocity: [-0.5, 0.0, 0.0]
+  - label: combined
+    duration: 3.0
+    commands:
+      velocity: [0.3, 0.2, 0.3]
+  - label: stopping
+    duration: 2.0
+    commands:
+      velocity: [0.0, 0.0, 0.0]
