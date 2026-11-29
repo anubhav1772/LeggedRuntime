@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import time
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import mujoco
 import numpy as np
 import yaml
 
+from legged_runtime.commands.scheduler import CommandScheduler
 from legged_runtime.envs.mujoco_env import MujocoEnv
 from legged_runtime.controllers.position_controller import PositionController
 from legged_runtime.policies.onnx_policy import ONNXPolicy
@@ -24,7 +26,8 @@ parser.add_argument("--vx", type=float, default=None)
 parser.add_argument("--vy", type=float, default=None)
 parser.add_argument("--wz", type=float, default=None)
 parser.add_argument("--headless", action="store_true")
-parser.add_argument("--duration", type=float, default=20.0)
+parser.add_argument("--duration", type=float, default=None, help="Constant-command rollout duration (default: 20 s).")
+parser.add_argument("--schedule", type=str, default=None, help="YAML command schedule; determines rollout duration.")
 parser.add_argument("--record", type=str, default=None, help="Directory for saving evaluation results.")
 parser.add_argument("--warmup", type=float, default=None, help="Warmup duration excluded from tracking metrics.")
 
@@ -73,6 +76,39 @@ def main():
     decimation = cfg["simulation"]["decimation"]
     policy_dt = dt * decimation
 
+    # A saved experiment configuration can also contain a resolved schedule.
+    schedule_cfg = cfg.get("command_schedule")
+    if args.schedule is not None:
+        with open(ROOT / args.schedule) as f:
+            schedule_cfg = yaml.safe_load(f)
+        if not isinstance(schedule_cfg, dict):
+            parser.error("Schedule must be a mapping containing sequence")
+
+    scheduler = None
+    if schedule_cfg is not None:
+        if args.duration is not None or any(value is not None for value in (args.vx, args.vy, args.wz)):
+            parser.error("--schedule (including a saved schedule) cannot be combined with --duration, --vx, --vy or --wz")
+        try:
+            scheduler = CommandScheduler(schedule_cfg["sequence"], cfg["commands"], policy_dt)
+        except (KeyError, TypeError, ValueError) as exc:
+            parser.error(f"Invalid command schedule: {exc}")
+        total_steps = scheduler.total_steps
+        cfg["command_schedule"] = scheduler.to_config()
+        print(f"[INFO] Command schedule: {scheduler.duration:.2f} s, {total_steps} policy steps")
+    else:
+        duration = 20.0 if args.duration is None else args.duration
+        if not math.isfinite(duration) or duration <= 0:
+            parser.error("--duration must be finite and positive")
+        ratio = duration / policy_dt
+        if not math.isfinite(ratio):
+            parser.error("--duration is too large")
+        total_steps = max(1, math.ceil(ratio - 1e-9))
+
+    if args.warmup is not None and (not math.isfinite(args.warmup) or args.warmup < 0):
+        parser.error("--warmup must be finite and nonnegative")
+    if args.record is not None and (ROOT / args.record).exists():
+        parser.error(f"Output directory already exists: {ROOT / args.record}")
+
     env = MujocoEnv(ROOT / cfg["model_path"], sim_dt=dt)
 
     controller = PositionController(env.model, env.data, cfg["actuators"])
@@ -91,13 +127,15 @@ def main():
         state_extractor = MujocoStateExtractor(env.model, env.data, cfg)
         recorder = TrajectoryRecorder(evaluation_cfg)
 
-    # Override velocity commands using CLI arguments.
-    for i, value in enumerate([args.vx, args.vy, args.wz]):
-        if value is not None:
-            adapter.velocity_command[i] = value
-
-    # Preserve the effective commands in the experiment configuration.
-    cfg["commands"]["velocity"] = adapter.velocity_command.tolist()
+    if scheduler is None:
+        # Override constant commands using CLI arguments.
+        for i, value in enumerate([args.vx, args.vy, args.wz]):
+            if value is not None:
+                adapter.velocity_command[i] = value
+        cfg["commands"]["velocity"] = adapter.velocity_command.tolist()
+    else:
+        # Apply the first segment before initial observation diagnostics.
+        adapter.apply_commands(scheduler.commands_at(0))
 
     # Initialize robot.
     env.reset()
@@ -142,6 +180,7 @@ def main():
 
     step = 0
     termination = "duration"
+    active_segment = None
     rollout_start = time.perf_counter()
 
     try:
@@ -150,13 +189,21 @@ def main():
 
         rollout_start = time.perf_counter()
 
-        while env.data.time < args.duration:
+        while step < total_steps:
             if not args.headless and not env.is_running:
                 termination = "viewer_closed"
                 break
 
             start = time.perf_counter()
             observation_time = env.data.time
+
+            # Update only at segment boundaries, before constructing the observation.
+            if scheduler is not None:
+                segment = scheduler.segment_index(step)
+                if segment != active_segment:
+                    adapter.apply_commands(scheduler.commands_at(step))
+                    active_segment = segment
+                    print(f"[INFO] t={observation_time:.2f}s | Segment {segment}: {scheduler.label_at(step)}")
 
             # Construct policy observation.
             obs = adapter.compute_observation()
@@ -192,6 +239,7 @@ def main():
                     action=action,
                     target_pos=target_pos,
                     inference_latency=inference_latency,
+                    **({"command_segment": active_segment} if scheduler is not None else {}),
                     **adapter.get_evaluation_commands(),
                     **state_extractor.get_state()
                 )
