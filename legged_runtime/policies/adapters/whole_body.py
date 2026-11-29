@@ -74,6 +74,21 @@ class WholeBodyPolicyAdapter:
         self.velocity_command[:] = velocity_command
         self.wb_command[:] = wb_command
 
+    def apply_commands(self, commands):
+        """Apply a complete command mapping from a command source."""
+        if set(commands) != {"velocity", "whole_body"}:
+            raise ValueError("Whole-body policy requires velocity and whole_body commands")
+
+        velocity = np.asarray(commands["velocity"], dtype=np.float32)
+        whole_body = np.asarray(commands["whole_body"], dtype=np.float32)
+
+        if velocity.shape != self.velocity_command.shape or whole_body.shape != self.wb_command.shape:
+            raise ValueError("Invalid command dimensions for whole-body policy")
+        if not np.all(np.isfinite(velocity)) or not np.all(np.isfinite(whole_body)):
+            raise ValueError("Policy commands must be finite")
+
+        self.set_commands(velocity, whole_body)
+
     def compute_current_observation(self):
         ang_vel = self.get_base_ang_vel()
         projected_gravity = self.get_projected_gravity()
