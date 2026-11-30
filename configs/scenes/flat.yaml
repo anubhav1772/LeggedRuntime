@@ -1,0 +1,6 @@
+# configs/scenes/flat.yaml
+
+name: flat
+
+terrain:
+  type: flat

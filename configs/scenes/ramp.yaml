@@ -1,0 +1,12 @@
+# configs/scenes/ramp.yaml
+
+name: ramp_8deg
+
+terrain:
+  type: ramp
+  start_x: 1.0
+  width: 2.0
+  length: 2.0
+  angle_deg: 8.0
+  platform_length: 1.0
+  thickness: 0.1

@@ -1,0 +1,21 @@
+# configs/scenes/dynamic_objects.yaml
+
+name: dynamic_objects
+
+terrain:
+  type: flat
+
+objects:
+  - name: ball
+    shape: sphere
+    pos: [1.5, 0.0, 0.16]
+    size: [0.15]
+    dynamic: true
+    mass: 0.5
+
+  - name: box
+    shape: box
+    pos: [2.3, 0.35, 0.16]
+    size: [0.15, 0.15, 0.15]
+    dynamic: true
+    mass: 1.0

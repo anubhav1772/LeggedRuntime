@@ -1,0 +1,13 @@
+# configs/scenes/wall.yaml
+
+name: wall
+
+terrain:
+  type: flat
+
+objects:
+  - name: wall
+    shape: box
+    pos: [2.0, 0.0, 0.6]
+    size: [0.08, 0.8, 0.6]
+    rgba: [0.55, 0.60, 0.65, 1.0]

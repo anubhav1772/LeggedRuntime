@@ -1,0 +1,12 @@
+# configs/scenes/rough.yaml
+
+name: rough_tiles
+
+terrain:
+  type: rough
+  start_x: 1.0
+  rows: 12
+  cols: 8
+  cell_size: 0.25
+  max_height: 0.04
+  seed: 42

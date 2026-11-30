@@ -1,0 +1,11 @@
+# configs/scenes/stairs.yaml
+
+name: stairs_6cm
+
+terrain:
+  type: stairs
+  start_x: 1.0
+  width: 2.0
+  steps: 4
+  step_depth: 0.30
+  step_height: 0.06

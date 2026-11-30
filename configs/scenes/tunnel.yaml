@@ -1,0 +1,22 @@
+# configs/scenes/tunnel.yaml
+
+name: tunnel
+
+terrain:
+  type: flat
+
+objects:
+  - name: roof
+    shape: box
+    pos: [2.5, 0.0, 1.15]
+    size: [0.75, 0.55, 0.05]
+
+  - name: left_wall
+    shape: box
+    pos: [2.5, 0.60, 0.55]
+    size: [0.75, 0.05, 0.55]
+
+  - name: right_wall
+    shape: box
+    pos: [2.5, -0.60, 0.55]
+    size: [0.75, 0.05, 0.55]
