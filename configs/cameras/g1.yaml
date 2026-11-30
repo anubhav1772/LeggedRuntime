@@ -1,0 +1,8 @@
+# Illustrative virtual camera. Verify visibility and match training calibration.
+name: egocentric
+parent_body: torso_link
+position: [0.18, 0.0, 0.40]
+# MuJoCo camera looks along local -Z, with +Y up.
+# Optical axis points along body +X, pitched downward 25 degrees.
+quaternion: [0.59636781, 0.37992820, -0.37992820, -0.59636781]
+fovy: 75
