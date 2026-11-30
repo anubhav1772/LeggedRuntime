@@ -10,6 +10,8 @@ import yaml
 
 from legged_runtime.commands.scheduler import CommandScheduler
 from legged_runtime.envs.mujoco_env import MujocoEnv
+from legged_runtime.envs.scene import read_scene, resolve_scene
+from legged_runtime.envs.sensors import MujocoSensors, read_sensors, resolve_sensors
 from legged_runtime.controllers.position_controller import PositionController
 from legged_runtime.policies.onnx_policy import ONNXPolicy
 from legged_runtime.policies.adapters.whole_body import WholeBodyPolicyAdapter
@@ -27,6 +29,10 @@ parser.add_argument("--vy", type=float, default=None)
 parser.add_argument("--wz", type=float, default=None)
 parser.add_argument("--headless", action="store_true")
 parser.add_argument("--duration", type=float, default=None, help="Constant-command rollout duration (default: 20 s).")
+parser.add_argument("--scene", type=str, default=None, help="YAML scene configuration; overrides the embedded scene.")
+parser.add_argument("--sensors", type=str, default=None, help="YAML sensor configuration for recorded evaluations.")
+parser.add_argument("--terrain-config", type=str, default=None, help="YAML terrain grid for the heightmap overlay.")
+parser.add_argument("--show-heightmap", action="store_true", help="Draw ray-cast terrain heights in the interactive viewer.")
 parser.add_argument("--schedule", type=str, default=None, help="YAML command schedule; determines rollout duration.")
 parser.add_argument("--record", type=str, default=None, help="Directory for saving evaluation results.")
 parser.add_argument("--warmup", type=float, default=None, help="Warmup duration excluded from tracking metrics.")
@@ -64,6 +70,11 @@ def validate_metadata(cfg, metadata):
 
 
 def main():
+    if args.show_heightmap and args.headless:
+        parser.error("--show-heightmap requires the interactive viewer")
+    if args.show_heightmap != (args.terrain_config is not None):
+        parser.error("--show-heightmap and --terrain-config must be supplied together")
+
     with open(ROOT / args.config) as f:
         cfg = yaml.safe_load(f)
 
@@ -109,7 +120,38 @@ def main():
     if args.record is not None and (ROOT / args.record).exists():
         parser.error(f"Output directory already exists: {ROOT / args.record}")
 
-    env = MujocoEnv(ROOT / cfg["model_path"], sim_dt=dt)
+    try:
+        scene = read_scene(ROOT / args.scene) if args.scene is not None else resolve_scene(cfg.get("scene"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        parser.error(f"Invalid scene: {exc}")
+    cfg["scene"] = scene
+    print(f"[INFO] Scene: {scene['name']} | Terrain: {scene['terrain']['type']} | Objects: {len(scene['objects'])}")
+    if args.record is not None and (scene["terrain"]["type"] != "flat" or scene["objects"]):
+        print("[WARNING] Height metrics and fall height thresholds use world Z, not local terrain clearance.")
+
+    if args.sensors is not None and args.record is None:
+        parser.error("--sensors requires --record")
+    try:
+        sensor_cfg = read_sensors(ROOT / args.sensors) if args.sensors is not None else resolve_sensors(cfg.get("sensors"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        parser.error(f"Invalid sensor configuration: {exc}")
+    if args.sensors is not None or "sensors" in cfg:
+        cfg["sensors"] = sensor_cfg
+
+    env = MujocoEnv(ROOT / cfg["model_path"], sim_dt=dt, scene=scene)
+
+    scanner = None
+    if args.show_heightmap:
+        from legged_runtime.perception.raycaster import MujocoHeightScanner
+        from legged_runtime.perception.grid import read_terrain_config
+        from legged_runtime.perception.terrain_visualizer import draw_heightmap
+
+        try:
+            terrain_cfg = read_terrain_config(ROOT / args.terrain_config)
+            scanner = MujocoHeightScanner.from_config(env.model, env.data, terrain_cfg)
+        except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+            parser.error(f"Invalid terrain configuration: {exc}")
+        print(f"[INFO] Heightmap overlay: {scanner.grid.shape}")
 
     controller = PositionController(env.model, env.data, cfg["actuators"])
     policy = ONNXPolicy(ROOT / cfg["policy_path"])
@@ -117,6 +159,7 @@ def main():
 
     recorder = None
     state_extractor = None
+    sensors = None
 
     if args.record is not None:
         evaluation_cfg = cfg["evaluation"]
@@ -126,6 +169,9 @@ def main():
 
         state_extractor = MujocoStateExtractor(env.model, env.data, cfg)
         recorder = TrajectoryRecorder(evaluation_cfg)
+        if sensor_cfg["contacts"] is not None or sensor_cfg["native"]:
+            sensors = MujocoSensors(env.model, env.data, sensor_cfg)
+            print("[INFO] Sensor recording enabled (post-step snapshots at policy frequency)")
 
     if scheduler is None:
         # Override constant commands using CLI arguments.
@@ -140,8 +186,14 @@ def main():
     # Initialize robot.
     env.reset()
 
-    env.data.qpos[:3] = cfg["initial_state"]["base_pos"]
-    env.data.qpos[3:7] = cfg["initial_state"]["base_quat"]
+    # Resolve the robot's floating base instead of assuming qpos starts with it.
+    base_id = adapter.base_id
+    joint_id = env.model.body_jntadr[base_id]
+    if env.model.body_jntnum[base_id] != 1 or env.model.jnt_type[joint_id] != mujoco.mjtJoint.mjJNT_FREE:
+        raise ValueError("Configured base body must have a single free joint")
+    base_adr = env.model.jnt_qposadr[joint_id]
+    env.data.qpos[base_adr:base_adr + 3] = cfg["initial_state"]["base_pos"]
+    env.data.qpos[base_adr + 3:base_adr + 7] = cfg["initial_state"]["base_quat"]
 
     controller.reset()
     adapter.reset()
@@ -186,6 +238,9 @@ def main():
     try:
         if not args.headless:
             env.render()
+            if scanner is not None and env.is_running:
+                draw_heightmap(env.viewer, scanner.read())
+                env.render()
 
         rollout_start = time.perf_counter()
 
@@ -241,16 +296,28 @@ def main():
                     inference_latency=inference_latency,
                     **({"command_segment": active_segment} if scheduler is not None else {}),
                     **adapter.get_evaluation_commands(),
-                    **state_extractor.get_state()
+                    **state_extractor.get_state(),
+                    **(sensors.read() if sensors is not None else {})
                 )
 
             if not args.headless:
+                if scanner is not None and env.is_running:
+                    # Yaw is undefined when the reference body's forward axis is vertical.
+                    try:
+                        sample = scanner.read()
+                    except ValueError as exc:
+                        if "yaw is undefined" not in str(exc):
+                            raise
+                        with env.viewer.lock():
+                            env.viewer.user_scn.ngeom = 0
+                    else:
+                        draw_heightmap(env.viewer, sample)
                 env.render()
 
             if step % 50 == 0:
                 print(
                     f"Time: {env.data.time:.2f} | "
-                    f"Height: {env.data.qpos[2]:.3f} | "
+                    f"Height: {env.data.qpos[base_adr + 2]:.3f} | "
                     f"Action norm: {np.linalg.norm(action):.3f}"
                 )
 
