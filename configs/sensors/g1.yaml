@@ -1,0 +1,21 @@
+# Contact fields are in world coordinates, except normal load (a scalar).
+contacts:
+  robot_root: pelvis
+  threshold_n: 5.0
+  include_self_contacts: false
+  bodies:
+    - left_ankle_roll_link
+    - right_ankle_roll_link
+    - left_knee_link
+    - right_knee_link
+    - left_wrist_yaw_link
+    - right_wrist_yaw_link
+    - pelvis
+    - torso_link
+
+# Existing sensors in assets/robots/unitree_g1/g1.xml; no MJCF edits needed.
+native:
+  - imu-pelvis-angular-velocity
+  - imu-pelvis-linear-acceleration
+  - imu-torso-angular-velocity
+  - imu-torso-linear-acceleration
