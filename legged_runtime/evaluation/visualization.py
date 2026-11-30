@@ -8,6 +8,8 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
+from legged_runtime.evaluation.metrics import contact_arrays
+
 
 def load_evaluation(input_dir):
     """Load an experiment without retaining an open NPZ file handle."""
@@ -140,6 +142,42 @@ def create_figures(data, metrics=None):
         format_time_axis(ax, "Latency [ms]", legend=True)
         ax.set_xlabel("Elapsed simulation time [s]")
 
+    # Body-level contact quantities, in the saved channel order.
+    contacts = contact_arrays(data)
+    if contacts is not None:
+        names, force, normal, count, state = contacts
+        axes = new_figure("contact_forces", "Body contact forces", 2)
+        for i, name in enumerate(names):
+            axes[0].plot(t, normal[:, i], label=name)
+            axes[1].plot(t, force[:, i, 2], label=name)
+        format_time_axis(axes[0], "Summed normal force [N]")
+        format_time_axis(axes[1], "Net world-z force [N]")
+        axes[0].legend(loc="best", fontsize=7, ncol=min(2, len(names)))
+        axes[-1].set_xlabel("Elapsed simulation time [s]")
+
+        ax = new_figure("contact_states", "Thresholded contact states")[0]
+        for i, name in enumerate(names):
+            # A post-step sample is not known before its state timestamp.
+            ax.step(t, i + 0.65 * state[:, i], where="post", linewidth=1.2)
+        ax.set_yticks(np.arange(len(names)) + 0.325, labels=names, fontsize=8)
+        ax.set_ylim(-0.2, len(names))
+        format_time_axis(ax, "Body (high = contact)")
+        ax.set_xlabel("Elapsed simulation time [s]")
+
+    native = sorted(key for key in data if key.startswith("sensor__"))
+    if native:
+        axes = new_figure("native_sensors", "Native MuJoCo sensor readings", len(native))
+        for ax, key in zip(axes, native):
+            values = np.asarray(data[key], dtype=float)
+            if values.ndim != 2 or values.shape[0] != len(t) or not values.shape[1] or not np.isfinite(values).all():
+                raise ValueError(f"Invalid native sensor field: {key}")
+            name = key.removeprefix("sensor__")
+            for i in range(values.shape[1]):
+                ax.plot(t, values[:, i], label=f"Channel {i}")
+            ax.set_title(name, fontsize=9)
+            format_time_axis(ax, "Native units", legend=values.shape[1] <= 6)
+        axes[-1].set_xlabel("Elapsed simulation time [s]")
+
     return figures
 
 
@@ -186,6 +224,7 @@ def show_viewer(input_dir, figures, metrics, dpi=160):
         "velocity_tracking": "Velocity", "velocity_error": "Velocity errors",
         "base_stability": "Stability", "torso_height_tracking": "Torso height",
         "xy_trajectory": "XY trajectory", "inference_latency": "Latency",
+        "contact_forces": "Contact forces", "contact_states": "Contact states", "native_sensors": "Native sensors",
     }
 
     def populate():

@@ -7,13 +7,16 @@ import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
+from legged_runtime.envs.scene import load_model
+from legged_runtime.evaluation.metrics import contact_arrays
+
 
 class MujocoReplay:
-    def __init__(self, model_path, data, width, height, base_name, distance=2.8, azimuth=135.0, elevation=-15.0):
+    def __init__(self, model_path, data, width, height, base_name, distance=2.8, azimuth=135.0, elevation=-15.0, scene=None):
         import mujoco
 
         self.mj = mujoco
-        self.model = mujoco.MjModel.from_xml_path(str(model_path))
+        self.model = load_model(model_path, scene)
         self.data = mujoco.MjData(self.model)
         self.qpos = np.asarray(data["qpos"])
         self.qvel = np.asarray(data["qvel"])
@@ -111,9 +114,14 @@ class DiagnosticFrame:
         self.image_ax.set_axis_off()
         self.image = self.image_ax.imshow(np.zeros((2, 2, 3), dtype=np.uint8))
         self.fig.text(0.035, 0.945, "LeggedRuntime  |  Simulation + runtime diagnostics", fontsize=19, weight="bold")
-        self.fig.text(0.035, 0.91, f'{cfg.get("robot", "Robot")}  /  {cfg.get("policy", {}).get("type", "policy")}  /  Recorded trajectory replay', fontsize=11, color="0.35")
+        scene_name = (cfg.get("scene") or {}).get("name")
+        scene_label = f"  /  {scene_name}" if scene_name else ""
+        self.fig.text(0.035, 0.91, f'{cfg.get("robot", "Robot")}  /  {cfg.get("policy", {}).get("type", "policy")}{scene_label}  /  Recorded trajectory replay', fontsize=11, color="0.35")
         self.status = self.fig.text(0.035, 0.10, "", fontsize=11)
-        self.fig.text(0.035, 0.055, "Recorded states and measurements  •  Not a live physics rollout", fontsize=10, color="0.4")
+        self.contacts = contact_arrays(data)
+        self.contact_status = self.fig.text(0.035, 0.065, "", fontsize=10) if self.contacts is not None else None
+        self.fig.text(0.035, 0.035 if self.contacts is not None else 0.055,
+                      "Recorded states and measurements  •  Not a live physics rollout", fontsize=10, color="0.4")
 
         if not panels:
             ax = self.fig.add_subplot(grid[:, 1])
@@ -179,6 +187,12 @@ class DiagnosticFrame:
         elif self.fall_info.get("fall_detected") is False:
             status.append("Fall: none detected")
         self.status.set_text("   |   ".join(status))
+        if self.contact_status is not None:
+            names, _, normal, _, state = self.contacts
+            load = normal[index]
+            highest = int(np.argmax(load))
+            largest = f"{load[highest]:.1f} N ({names[highest]})" if load[highest] > 0 else "0.0 N"
+            self.contact_status.set_text(f"Contact bodies: {state[index].sum()}/{len(names)}  |  Largest body normal load: {largest}")
         self.canvas.draw()
         return np.asarray(self.canvas.buffer_rgba())[:, :, :3].copy()
 
@@ -197,7 +211,7 @@ def export_replay(data, cfg, metrics, input_dir, model_path, width=1920, height=
         raise ValueError("Configure bodies.base in the saved experiment configuration")
 
     frame = DiagnosticFrame(data, cfg, metrics, elapsed, command_time, width, height)
-    replay = MujocoReplay(model_path, data, width // 2, int(height * 0.75), base_name, distance, azimuth, elevation)
+    replay = MujocoReplay(model_path, data, width // 2, int(height * 0.75), base_name, distance, azimuth, elevation, scene=cfg.get("scene"))
     try:
         output_dir = Path(input_dir) / "videos" / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         output_dir.mkdir(parents=True, exist_ok=False)

@@ -8,6 +8,51 @@ def rmse(actual, target, axis=None):
     return np.sqrt(np.mean(np.square(actual - target), axis=axis))
 
 
+def contact_arrays(data):
+    """Return consistent contact arrays and channel names, or None for old recordings."""
+    keys = {"contact_body_names", "contact_force_w", "contact_normal_force", "contact_count", "contact_state"}
+    if not keys.intersection(data):
+        return None
+    if not keys.issubset(data):
+        raise ValueError("Incomplete contact trajectory fields")
+    n = len(data["time"])
+    names = np.asarray(data["contact_body_names"])
+    if n == 0 or names.ndim != 2 or names.shape[0] != n or names.shape[1] == 0 or names.dtype.kind != "U":
+        raise ValueError("Invalid contact body names")
+    if not np.all(names == names[0]) or len(set(names[0])) != names.shape[1]:
+        raise ValueError("Inconsistent contact body names")
+    b = names.shape[1]
+    force = np.asarray(data["contact_force_w"], dtype=float)
+    normal = np.asarray(data["contact_normal_force"], dtype=float)
+    count = np.asarray(data["contact_count"])
+    state = np.asarray(data["contact_state"])
+    if force.shape != (n, b, 3) or any(a.shape != (n, b) for a in (normal, count, state)):
+        raise ValueError("Invalid contact trajectory shape")
+    if not np.isfinite(force).all() or not np.isfinite(normal).all() or np.any(normal < 0):
+        raise ValueError("Invalid contact forces")
+    if count.dtype.kind not in "iu" or np.any(count < 0) or state.dtype.kind != "b":
+        raise ValueError("Invalid contact counts or states")
+    return names[0].tolist(), force, normal, count, state
+
+
+def compute_contact_metrics(data, mask):
+    """Per-body post-warmup contact statistics at the recorded sampling rate."""
+    arrays = contact_arrays(data)
+    if arrays is None or not np.any(mask):
+        return None
+    names, force, normal, count, state = arrays
+    return {
+        name: {
+            "contact_fraction": float(state[mask, i].mean()),
+            "mean_normal_force_n": float(normal[mask, i].mean()),
+            "max_sampled_normal_force_n": float(normal[mask, i].max()),
+            "mean_world_z_force_n": float(force[mask, i, 2].mean()),
+            "mean_active_contact_count": float(count[mask, i].mean()),
+        }
+        for i, name in enumerate(names)
+    }
+
+
 def compute_metrics(data, wall_time, cfg):
     """Compute configured evaluation metrics from recorded trajectory data."""
 
@@ -21,7 +66,6 @@ def compute_metrics(data, wall_time, cfg):
     fall_cfg = cfg["fall_detection"]
 
     start_time = data["observation_time"][0] if "observation_time" in data else 0.0
-
     elapsed_time = time - start_time
     mask = elapsed_time >= warmup
 
@@ -124,5 +168,10 @@ def compute_metrics(data, wall_time, cfg):
             "mean_actual_height_m": float(np.mean(actual_height)),
             "mean_commanded_height_m": float(np.mean(target_height)),
         }
+
+    # Optional sensor recordings; legacy evaluations are unchanged.
+    contacts = compute_contact_metrics(data, mask)
+    if contacts is not None:
+        metrics["contacts"] = contacts
 
     return metrics
