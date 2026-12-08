@@ -1,15 +1,15 @@
 # LeggedRuntime
 
-**A lightweight runtime for sim-to-sim validation, quantitative evaluation and multimodal perception of learned robot policies.**
-
-Execute pretrained locomotion and whole-body policies in MuJoCo, independently of their original training infrastructure. Run reproducible command-tracking experiments, inspect contact interactions and terrain measurements, and export synchronized diagnostic videos. Currently validated with the 29-DoF Unitree G1 humanoid.
-
 <p align="center">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&amp;logoColor=white">
   <img alt="MuJoCo" src="https://img.shields.io/badge/Simulation-MuJoCo-202D40">
   <img alt="ONNX Runtime" src="https://img.shields.io/badge/Inference-ONNX%20Runtime-005CED">
   <img alt="Unitree G1" src="https://img.shields.io/badge/Robot-Unitree%20G1-467B66">
 </p>
+
+**A lightweight runtime for sim-to-sim validation, quantitative evaluation and multimodal perception of learned robot policies.**
+
+Execute pretrained locomotion and whole-body policies in MuJoCo, independently of their original training infrastructure. Run reproducible command-tracking experiments, inspect contact interactions and terrain measurements, and export synchronized diagnostic videos. Currently validated with the 29-DoF Unitree G1 humanoid.
 
 <p align="center">
   <img src="media/leggedruntime_demo.gif" width="960" alt="Unitree G1 humanoid locomotion and whole-body policy execution with synchronized command-tracking diagnostics in MuJoCo">
